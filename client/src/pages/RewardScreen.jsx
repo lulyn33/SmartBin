@@ -1,164 +1,87 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { IconCoins, IconCircleCheck, IconHome, IconHistory } from '@tabler/icons-react';
-import { rewardUser, getHistory } from '../services/api';
+import { IconCircleCheck, IconCoins, IconLeaf, IconHeartHandshake, IconBuildingStore, IconSparkles } from '@tabler/icons-react';
+import { useSession } from '../kiosk/SessionContext';
+import { materialOf } from '../kiosk/materials';
+
+const AUTO_RETURN_SECONDS = 15;
+
+function maskPhone(p) {
+  return `${p.slice(0, 3)}-XXX-${p.slice(6)}`;
+}
 
 function RewardScreen() {
   const navigate = useNavigate();
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
-  const [reward, setReward] = useState(null);
-  const [history, setHistory] = useState([]);
+  const { t, result, items, reset } = useSession();
+  const [seconds, setSeconds] = useState(AUTO_RETURN_SECONDS);
 
   useEffect(() => {
-    const processReward = async () => {
-      const phone = sessionStorage.getItem('userPhone');
-      const barcode = sessionStorage.getItem('scannedBarcode');
+    if (!result) navigate('/', { replace: true });
+  }, [result, navigate]);
 
-      if (!phone || !barcode) {
-        navigate('/scan');
-        return;
-      }
+  useEffect(() => {
+    if (seconds <= 0) {
+      reset();
+      navigate('/', { replace: true });
+      return undefined;
+    }
+    const id = setTimeout(() => setSeconds((s) => s - 1), 1000);
+    return () => clearTimeout(id);
+  }, [seconds, navigate, reset]);
 
-      try {
-        // Award points
-        const rewardResponse = await rewardUser(phone, barcode);
-        setReward(rewardResponse);
+  if (!result) return null;
 
-        // Get transaction history
-        try {
-          const historyResponse = await getHistory(phone);
-          setHistory(historyResponse.data.slice(0, 5)); // Show last 5 transactions
-        } catch (err) {
-          console.error('Failed to load history:', err);
-        }
-
-        // Clear session data
-        sessionStorage.removeItem('scannedBarcode');
-      } catch (err) {
-        setError(err.response?.data?.message || 'Failed to process reward. Please try again.');
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    processReward();
-  }, [navigate]);
-
-  const handleNewScan = () => {
-    navigate('/scan');
+  const co2 = items.reduce((sum, i) => sum + materialOf(i.material).co2, 0);
+  const finish = () => {
+    reset();
+    navigate('/', { replace: true });
   };
-
-  const handleGoHome = () => {
-    sessionStorage.clear();
-    navigate('/');
-  };
-
-  if (loading) {
-    return (
-      <div className="container">
-        <div className="card text-center">
-          <div className="loading">Processing your reward...</div>
-        </div>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="container">
-        <div className="card text-center">
-          <div className="error">{error}</div>
-          <button className="btn btn-primary" onClick={handleGoHome} style={{ marginTop: '20px' }}>
-            <IconHome size={20} />
-            Go Home
-          </button>
-        </div>
-      </div>
-    );
-  }
 
   return (
-    <div className="container">
-      <div className="card text-center">
-        <IconCircleCheck size={80} className="success-icon" style={{ margin: '0 auto 20px' }} />
-        <h1>Congratulations!</h1>
-        <p>You've earned reward points</p>
+    <div className="screen reward-screen">
+      {result.donated ? (
+        <section className="reward-hero">
+          <IconHeartHandshake size={110} stroke={1.4} className="brand-color" />
+          <h1>{t('donatedTitle')}</h1>
+          <p className="muted">{t('donatedSub')}</p>
+        </section>
+      ) : (
+        <>
+          <section className="reward-hero">
+            <div className="burst"><IconCircleCheck size={110} stroke={1.6} /></div>
+            <h1>{t('thanks')}</h1>
+            <p className="muted mono">{maskPhone(result.phone)}</p>
+            {result.isNew && (
+              <span className="chip"><IconSparkles size={18} /> {t('newMember')}</span>
+            )}
+          </section>
 
-        <div className="points-display">
-          +{reward?.earnedPoints || 0} Points
-        </div>
+          <section className="reward-cards">
+            <div className="reward-card earned">
+              <span>{t('earned')}</span>
+              <strong>+{result.earned}</strong>
+              <small>{t('points')} · {result.count} {t('items')}</small>
+            </div>
+            <div className="reward-card">
+              <span>{t('balance')}</span>
+              <strong><IconCoins size={34} /> {result.balance.toLocaleString()}</strong>
+              <small>{t('points')}</small>
+            </div>
+          </section>
 
-        <div style={{ 
-          background: '#f3f4f6', 
-          padding: '20px', 
-          borderRadius: '12px',
-          marginTop: '20px'
-        }}>
-          <div style={{ fontSize: '14px', color: '#6b7280', marginBottom: '5px' }}>
-            Current Balance
-          </div>
-          <div style={{ 
-            fontSize: '32px', 
-            fontWeight: '700', 
-            color: '#667eea',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: '10px'
-          }}>
-            <IconCoins size={32} />
-            {reward?.totalPoints || 0} Points
-          </div>
-        </div>
-      </div>
-
-      {history && history.length > 0 && (
-        <div className="card">
-          <h3 style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <IconHistory size={24} color="#667eea" />
-            Recent Activity
-          </h3>
-          <div style={{ marginTop: '15px' }}>
-            {history.map((transaction, index) => (
-              <div key={transaction._id || index} className="info-row">
-                <div>
-                  <div className="info-value" style={{ fontSize: '14px' }}>
-                    {transaction.product}
-                  </div>
-                  <div style={{ fontSize: '12px', color: '#9ca3af' }}>
-                    {new Date(transaction.createdAt).toLocaleDateString()}
-                  </div>
-                </div>
-                <div style={{ fontWeight: '600', color: '#10b981' }}>
-                  +{transaction.points} pts
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+          <p className="redeem"><IconBuildingStore size={24} /> {t('redeemHint')}</p>
+        </>
       )}
 
-      <div className="card">
-        <button className="btn btn-primary" onClick={handleNewScan}>
-          Scan Another Item
-        </button>
-        <button 
-          className="btn btn-secondary" 
-          onClick={handleGoHome}
-          style={{ marginTop: '10px' }}
-        >
-          <IconHome size={20} />
-          Back to Home
-        </button>
-      </div>
+      <p className="impact">
+        <IconLeaf size={22} /> {t('impact')} <strong>{co2.toFixed(2)}</strong> {t('impactUnit')}
+      </p>
 
-      <div className="card text-center">
-        <h3>Thank You for Recycling! 🌱</h3>
-        <p style={{ fontSize: '14px' }}>
-          Every item you recycle helps create a cleaner, greener planet.
-        </p>
+      <button className="btn btn-primary btn-xl" onClick={finish}>{t('done')}</button>
+      <div className="return-bar">
+        <span style={{ width: `${(seconds / AUTO_RETURN_SECONDS) * 100}%` }} />
       </div>
+      <p className="muted small center">{t('returning', { s: seconds })}</p>
     </div>
   );
 }

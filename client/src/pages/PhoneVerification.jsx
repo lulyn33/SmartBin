@@ -1,161 +1,123 @@
-import { useState, useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { IconDeviceMobile, IconArrowLeft, IconUserPlus } from '@tabler/icons-react';
-import { verifyUser, registerUser } from '../services/api';
+import { IconChevronLeft, IconHeartHandshake, IconLoader2, IconShieldLock } from '@tabler/icons-react';
+import { verifyUser, registerUser, rewardUser } from '../services/api';
+import { useSession } from '../kiosk/SessionContext';
+import Keypad from '../components/Keypad';
 
+const PHONE_RE = /^0[0-9]{9}$/;
+
+function formatPhone(p) {
+  const parts = [p.slice(0, 3), p.slice(3, 6), p.slice(6, 10)].filter(Boolean);
+  return parts.join('-');
+}
+
+// Phone-number only, no name or password: at a kiosk the customer has no
+// keyboard and only a few seconds. Unknown numbers are enrolled on the spot.
 function PhoneVerification() {
   const navigate = useNavigate();
+  const { t, items, totalPoints, setResult } = useSession();
   const [phone, setPhone] = useState('');
-  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [showRegister, setShowRegister] = useState(false);
-  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  // How many items are already credited, so a retry after a network error
+  // never awards the same bottle twice.
+  const credited = useRef({ phone: null, count: 0, earned: 0, balance: 0 });
 
   useEffect(() => {
-    // Check if barcode was scanned
-    const barcode = sessionStorage.getItem('scannedBarcode');
-    if (!barcode) {
-      navigate('/scan');
-    }
-  }, [navigate]);
+    if (items.length === 0) navigate('/scan', { replace: true });
+  }, [items.length, navigate]);
 
-  const handleVerify = async () => {
-    if (!phone.trim()) {
-      setError('Please enter your phone number');
+  const submit = async () => {
+    if (!PHONE_RE.test(phone)) {
+      setError(t('phoneInvalid'));
       return;
     }
-
-    if (phone.length < 10) {
-      setError('Please enter a valid phone number');
-      return;
-    }
-
-    setLoading(true);
+    setBusy(true);
     setError('');
-
     try {
-      const response = await verifyUser(phone);
-      // Store user phone in sessionStorage
-      sessionStorage.setItem('userPhone', phone);
-      navigate('/reward');
-    } catch (err) {
-      if (err.response?.status === 404) {
-        setError('User not found. Please register first.');
-        setShowRegister(true);
-      } else {
-        setError(err.response?.data?.message || 'Verification failed. Please try again.');
+      let isNew = false;
+      try {
+        await verifyUser(phone);
+      } catch (err) {
+        if (err.response?.status !== 404) throw err;
+        await registerUser({ name: `Member ${phone.slice(-4)}`, phone });
+        isNew = true;
       }
-    } finally {
-      setLoading(false);
-    }
-  };
 
-  const handleRegister = async () => {
-    if (!name.trim() || !phone.trim()) {
-      setError('Please provide both name and phone number');
-      return;
-    }
+      const c = credited.current;
+      if (c.phone !== phone) Object.assign(c, { phone, count: 0, earned: 0, balance: 0 });
+      while (c.count < items.length) {
+        const res = await rewardUser(phone, items[c.count].barcode);
+        c.earned += res.earnedPoints || 0;
+        c.balance = res.totalPoints ?? c.balance;
+        c.count += 1;
+      }
 
-    setLoading(true);
-    setError('');
-
-    try {
-      await registerUser({ name, phone });
-      sessionStorage.setItem('userPhone', phone);
-      navigate('/reward');
+      setResult({ phone, earned: c.earned, balance: c.balance, isNew, count: items.length });
+      navigate('/reward', { replace: true });
     } catch (err) {
-      setError(err.response?.data?.message || 'Registration failed. Please try again.');
-    } finally {
-      setLoading(false);
+      setError(err.response?.data?.message || t('networkError'));
+      setBusy(false);
     }
   };
+
+  const donate = () => {
+    setResult({ donated: true, count: items.length, earned: totalPoints });
+    navigate('/reward', { replace: true });
+  };
+
+  const update = (fn) => {
+    setError('');
+    setPhone(fn);
+  };
+
+  if (busy) {
+    return (
+      <div className="screen center-screen">
+        <IconLoader2 size={96} className="spin brand-color" />
+        <h2>{t('processing')}</h2>
+      </div>
+    );
+  }
 
   return (
-    <div className="container">
-      <div className="card">
-        <button 
-          className="btn btn-secondary" 
-          onClick={() => navigate('/disposal')}
-          style={{ marginBottom: '20px' }}
-        >
-          <IconArrowLeft size={20} />
-          Back
-        </button>
-
-        <div className="text-center">
-          <IconDeviceMobile size={80} color="#667eea" style={{ margin: '0 auto 20px' }} />
-          <h1>{showRegister ? 'Register Account' : 'Phone Verification'}</h1>
-          <p>{showRegister ? 'Create an account to earn rewards' : 'Enter your phone number to receive points'}</p>
+    <div className="screen phone-screen">
+      <section className="phone-head">
+        <div className="you-get">
+          <span>{t('youGet')}</span>
+          <strong>{totalPoints}</strong>
+          <span>{t('points')}</span>
         </div>
+        <h1>{t('phoneTitle')}</h1>
+        <p className="muted">{t('phoneSub')}</p>
+      </section>
 
-        {showRegister && (
-          <input
-            type="text"
-            className="input"
-            placeholder="Enter your name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-          />
-        )}
+      <div className={`display-field phone-display ${error ? 'has-error' : ''}`}>
+        {phone ? formatPhone(phone) : <span className="placeholder">0XX-XXX-XXXX</span>}
+      </div>
+      {error && <div className="alert">{error}</div>}
 
-        <input
-          type="tel"
-          className="input"
-          placeholder="Phone number (e.g., 0812345678)"
-          value={phone}
-          onChange={(e) => setPhone(e.target.value)}
-          onKeyPress={(e) => e.key === 'Enter' && (showRegister ? handleRegister() : handleVerify())}
-        />
+      <Keypad
+        onDigit={(d) => update((p) => (p.length < 10 ? p + d : p))}
+        onBackspace={() => update((p) => p.slice(0, -1))}
+        onClear={() => update('')}
+      />
 
-        {error && (
-          <div className="error">{error}</div>
-        )}
+      <button className="btn btn-primary btn-xl" disabled={phone.length !== 10} onClick={submit}>
+        {t('confirm')}
+      </button>
 
-        <button 
-          className="btn btn-primary" 
-          onClick={showRegister ? handleRegister : handleVerify}
-          disabled={loading}
-        >
-          {loading ? 'Processing...' : showRegister ? (
-            <>
-              <IconUserPlus size={20} />
-              Register & Continue
-            </>
-          ) : 'Verify & Continue'}
+      <div className="action-bar">
+        <button className="btn btn-quiet" onClick={() => navigate('/scan')}>
+          <IconChevronLeft size={22} /> {t('back')}
         </button>
-
-        {!showRegister && (
-          <button 
-            className="btn btn-secondary" 
-            onClick={() => setShowRegister(true)}
-            style={{ marginTop: '10px' }}
-          >
-            New User? Register Here
-          </button>
-        )}
-
-        {showRegister && (
-          <button 
-            className="btn btn-secondary" 
-            onClick={() => {
-              setShowRegister(false);
-              setError('');
-              setName('');
-            }}
-            style={{ marginTop: '10px' }}
-          >
-            Already have an account? Sign In
-          </button>
-        )}
+        <button className="btn btn-quiet" onClick={donate}>
+          <IconHeartHandshake size={22} /> {t('skip')}
+        </button>
       </div>
 
-      <div className="card">
-        <h3>Privacy Notice</h3>
-        <p style={{ fontSize: '14px' }}>
-          Your phone number is used only to track your reward points. 
-          We respect your privacy and will never share your information.
-        </p>
-      </div>
+      <p className="pdpa"><IconShieldLock size={16} /> {t('pdpa')}</p>
     </div>
   );
 }
