@@ -14,6 +14,7 @@ connectDB();
 const corsOptions = {
   origin: process.env.NODE_ENV === 'production' 
     ? [
+        'https://smart-bin-khaki-seven.vercel.app',
         'https://retail-recycle-bin.vercel.app',
         'https://smart-waste-management.vercel.app',
         // Add your custom domain here if you have one
